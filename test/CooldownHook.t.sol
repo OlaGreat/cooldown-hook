@@ -43,7 +43,9 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
                 | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG
         );
         address payable hookAddr = payable(address(flags ^ (0x4444 << 144)));
-        deployCodeTo("CooldownHook.sol:CooldownHook", abi.encode(manager, int24(9116), uint64(1 days), address(this)), hookAddr);
+        deployCodeTo(
+            "CooldownHook.sol:CooldownHook", abi.encode(manager, int24(9116), uint64(1 days), address(this)), hookAddr
+        );
         hook = CooldownHook(hookAddr);
         MockERC20(Currency.unwrap(currency0)).approve(hookAddr, type(uint256).max);
         MockERC20(Currency.unwrap(currency1)).approve(hookAddr, type(uint256).max);

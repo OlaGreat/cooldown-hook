@@ -43,7 +43,7 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
                 | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG
         );
         address payable hookAddr = payable(address(flags ^ (0x4444 << 144)));
-        deployCodeTo("CooldownHook.sol:CooldownHook", abi.encode(manager, int24(9116), address(this)), hookAddr);
+        deployCodeTo("CooldownHook.sol:CooldownHook", abi.encode(manager, int24(9116), uint64(1 days), address(this)), hookAddr);
         hook = CooldownHook(hookAddr);
         MockERC20(Currency.unwrap(currency0)).approve(hookAddr, type(uint256).max);
         MockERC20(Currency.unwrap(currency1)).approve(hookAddr, type(uint256).max);
@@ -452,6 +452,35 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
         emit log_named_uint("tokens with hook   ", withHook);
         emit log_named_uint("tokens without hook", without);
         assertGt(withHook, without + without / 1000, "more than 0.1% more tokens");
+    }
+
+    // ------------------------------------------------------------------ organic buy volume (basis for volume caps)
+
+    function test_OrganicVolume_CountsOnlyTheAmmPart() public {
+        uint64 e = hook.epochOf(block.timestamp);
+        vm.recordLogs();
+        BalanceDelta d = _buy(true, -1e15); // 30% filled from inventory, 70% through the AMM
+        (int256 ammTok,) = _ammAmounts(key0, true);
+        (uint256 tokIn,) = _got(d, true);
+        assertEq(hook.organicBuyVolume(key0.toId(), e), uint256(ammTok), "AMM part only");
+        assertLt(uint256(ammTok), tokIn, "the fill is excluded");
+
+        _sell(true, -1e15); // sells don't count
+        assertEq(hook.organicBuyVolume(key0.toId(), e), uint256(ammTok));
+
+        vm.warp(block.timestamp + 1 days);
+        vm.roll(block.number + 1);
+        _buy(true, -1e15);
+        assertEq(hook.organicBuyVolume(key0.toId(), e), uint256(ammTok), "old epoch closed");
+        assertGt(hook.organicBuyVolume(key0.toId(), e + 1), 0, "new epoch counting");
+    }
+
+    function test_OrganicVolume_FullFillCountsZero() public {
+        CooldownHook.PoolConfig memory c = _cfg(true);
+        c.fillBps = 10_000;
+        _setCfg(key0, c);
+        _buy(true, -1e15);
+        assertEq(hook.organicBuyVolume(key0.toId(), hook.epochOf(block.timestamp)), 0);
     }
 
     // ------------------------------------------------------------------ native ETH as the quote currency

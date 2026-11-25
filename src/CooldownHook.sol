@@ -68,6 +68,12 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
 
     mapping(PoolId => PoolConfig) public configs;
     mapping(PoolId => PoolBook) public books;
+    /// @notice TOKEN bought through the AMM (not from inventory) per pool and epoch: the "organic" buy volume that
+    ///         volume caps are based on. Measured in afterSwap, which only sees the AMM's part of a swap.
+    mapping(PoolId => mapping(uint64 => uint256)) public organicBuyVolume;
+
+    /// @notice Length of an epoch in seconds (volume is recorded per epoch; plans get a new tranche each epoch).
+    uint64 public immutable EPOCH_LENGTH;
 
     event PoolConfigured(PoolId indexed poolId, PoolConfig config);
     event InventoryDeposited(PoolId indexed poolId, uint256 amount);
@@ -89,11 +95,20 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
 
     /// @param _maxAbsTickDelta Largest tick move per observation for BaseOracleHook's truncated series (unused by
     ///        the fill logic, which reads the standard series; required by BaseOracleHook).
-    constructor(IPoolManager _poolManager, int24 _maxAbsTickDelta, address _owner)
+    /// @param _epochLength Epoch length in seconds (e.g. 1 day).
+    constructor(IPoolManager _poolManager, int24 _maxAbsTickDelta, uint64 _epochLength, address _owner)
         BaseHook(_poolManager)
         BaseOracleHook(_maxAbsTickDelta)
         Ownable(_owner)
-    {}
+    {
+        if (_epochLength == 0) revert BadConfig();
+        EPOCH_LENGTH = _epochLength;
+    }
+
+    /// @notice The epoch a timestamp falls in.
+    function epochOf(uint256 timestamp) public view returns (uint64) {
+        return uint64(timestamp / EPOCH_LENGTH);
+    }
 
     function getHookPermissions() public pure override returns (Hooks.Permissions memory) {
         return Hooks.Permissions({
@@ -104,7 +119,7 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
             beforeRemoveLiquidity: false,
             afterRemoveLiquidity: false,
             beforeSwap: true, // record the oracle observation, then fill part of buys
-            afterSwap: true, // reserved for volume tracking and the LP fee donation
+            afterSwap: true, // organic buy volume (and later the LP fee donation)
             beforeDonate: false,
             afterDonate: false,
             beforeSwapReturnDelta: true, // partial fill
@@ -246,12 +261,18 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
         else emit HookSwap(id, sender, p, -t, uint128(lpFeePart), 0);
     }
 
-    function _afterSwap(address, PoolKey calldata, SwapParams calldata, BalanceDelta, bytes calldata)
+    /// @dev `delta` here is the AMM's part only: v4 subtracts the hook's fill after this callback (Hooks.afterSwap).
+    function _afterSwap(address, PoolKey calldata key, SwapParams calldata params, BalanceDelta delta, bytes calldata)
         internal
-        pure
         override
         returns (bytes4, int128)
     {
+        PoolId id = key.toId();
+        bool tokenIs0 = configs[id].tokenIsCurrency0;
+        if (configs[id].twapWindow != 0 && tokenIs0 != params.zeroForOne) {
+            int128 out = tokenIs0 ? delta.amount0() : delta.amount1(); // TOKEN the buyer got from the AMM
+            if (out > 0) organicBuyVolume[id][epochOf(block.timestamp)] += uint128(out);
+        }
         return (this.afterSwap.selector, 0);
     }
 

@@ -109,6 +109,11 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
         (inv, proceeds,,) = hook.books(k.toId());
     }
 
+    /// @dev What the insider keeps from a fill payment: the LP-fee part is donated to in-range LPs.
+    function _net(uint256 pay) internal pure returns (uint256) {
+        return pay - pay * FEE / 1e6;
+    }
+
     function _setCfg(PoolKey memory k, CooldownHook.PoolConfig memory c) internal {
         hook.setPoolConfig(k, c);
     }
@@ -146,7 +151,7 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
         assertEq(tokIn, uint256(ammTok) + expectTokens, "buyer got AMM output + fill");
         (uint128 inv, uint128 proceeds) = _inventory(k);
         assertEq(inv, INVENTORY - expectTokens, "inventory down by the fill");
-        assertEq(proceeds, gross, "proceeds = the filled payment");
+        assertEq(proceeds, _net(gross), "proceeds = the filled payment less the LP fee");
     }
 
     function test_ExactInBuy_Fills30Percent_TokenIsC0() public {
@@ -173,7 +178,7 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
         assertEq(quoteOut, uint256(-ammQuote) + expectPay, "buyer paid AMM + fill");
         (uint128 inv, uint128 proceeds) = _inventory(k);
         assertEq(inv, INVENTORY - fillTokens);
-        assertEq(proceeds, expectPay);
+        assertEq(proceeds, _net(expectPay));
     }
 
     function test_ExactOutBuy_Fills30Percent_TokenIsC0() public {
@@ -311,7 +316,7 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
         uint256 sold = INVENTORY - inv;
         assertGt(sold, 0);
         // Net of the LP fee, the insider got at least the TWAP price per TOKEN (price = sqrt² / 2^192).
-        uint256 netQuote = uint256(proceeds) * FEE_FACTOR / 1e6;
+        uint256 netQuote = proceeds; // already net of the LP fee, which went to LPs
         uint256 atTwap = FullMath.mulDiv(sold, uint256(fillPrice) * fillPrice, 1 << 192);
         assertGe(netQuote + 1, atTwap, "insider paid at least TWAP");
         uint256 atSpot = FullMath.mulDiv(sold, uint256(spot) * spot, 1 << 192);
@@ -377,7 +382,7 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
         _buy(true, -1e15); // would fill 2.991e14, capped at 1e14
         (uint128 inv, uint128 proceeds) = _inventory(key0);
         assertEq(INVENTORY - inv, 1e14, "capped");
-        assertEq(proceeds, FullMath.mulDivRoundingUp(1e14, 1e6, FEE_FACTOR), "pay for exactly the capped amount");
+        assertEq(proceeds, _net(FullMath.mulDivRoundingUp(1e14, 1e6, FEE_FACTOR)), "pay for exactly the capped amount");
 
         _buy(true, -1e15); // same block: cap used up
         (uint128 inv2,) = _inventory(key0);
@@ -397,7 +402,7 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
         assertEq(tokIn, 1e15, "buyer still gets exactly y");
         (uint128 inv, uint128 proceeds) = _inventory(key0);
         assertEq(inv, 0, "inventory used up");
-        assertEq(proceeds, FullMath.mulDivRoundingUp(5e13, 1e6, FEE_FACTOR));
+        assertEq(proceeds, _net(FullMath.mulDivRoundingUp(5e13, 1e6, FEE_FACTOR)));
     }
 
     // ------------------------------------------------------------------ buyer is never worse off (fuzz)
@@ -497,18 +502,22 @@ contract CooldownHookTest is Test, Deployers, IHookEvents {
 
         swap(k, true, -1e15, ZERO_BYTES); // buy TOKEN1 with 0.001 ETH
         (uint128 inv, uint128 proceeds) = _inventory(k);
-        assertEq(proceeds, 3e14);
+        assertEq(proceeds, _net(3e14));
         assertEq(INVENTORY - inv, uint256(3e14) * FEE_FACTOR / 1e6);
 
         address payable to = payable(makeAddr("insider"));
         hook.withdrawProceeds(k, to, proceeds);
-        assertEq(to.balance, 3e14, "ETH proceeds paid out");
+        assertEq(to.balance, _net(3e14), "ETH proceeds paid out");
     }
 
-    function test_NativeOnlyFromPoolManager() public {
-        (bool s, bytes memory ret) = address(hook).call{value: 1}("");
-        assertFalse(s);
-        assertEq(bytes4(ret), CooldownHook.NativeOnlyFromPoolManager.selector);
+    function test_HookRejectsPlainEth() public {
+        (bool s,) = address(hook).call{value: 1}("");
+        assertFalse(s, "proceeds are held as claims, so the hook never needs to receive ETH");
+    }
+
+    function test_UnlockCallback_OnlyFromPoolManager() public {
+        vm.expectRevert();
+        hook.unlockCallback(abi.encode(currency1, address(this), uint256(1)));
     }
 
     // ------------------------------------------------------------------ owner functions

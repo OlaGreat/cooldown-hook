@@ -10,6 +10,7 @@ import {CurrencySettler} from "@openzeppelin/uniswap-hooks/utils/CurrencySettler
 import {IHookEvents} from "@openzeppelin/uniswap-hooks/interfaces/IHookEvents.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {IUnlockCallback} from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
 import {IERC20Minimal} from "@uniswap/v4-core/src/interfaces/external/IERC20Minimal.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
@@ -37,7 +38,7 @@ import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 ///      skipped when that price is more than `maxPremiumBps` above spot, so with `maxPremiumBps = 0` a buyer is only
 ///      ever filled at the AMM's own first-unit price (spot, plus the pool's LP fee): never worse than the AMM alone.
 ///      After a price drop (spot below TWAP), whether real or manipulated, nothing is filled until spot recovers.
-contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
+contract CooldownHook is BaseOracleHook, IHookEvents, Ownable, IUnlockCallback {
     using StateLibrary for IPoolManager;
     using CurrencySettler for Currency;
     using Oracle for Oracle.Observation[65535];
@@ -60,7 +61,7 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
     }
 
     /// @param inventory TOKEN held for sale.
-    /// @param proceeds Quote currency earned by fills and not yet withdrawn.
+    /// @param proceeds Quote currency earned by fills and not yet withdrawn (held as ERC-6909 claims in the PoolManager).
     /// @param lastFillBlock Block of the most recent fill (resets `filledThisBlock`).
     /// @param filledThisBlock TOKEN sold from inventory in `lastFillBlock`.
     struct PoolBook {
@@ -75,6 +76,8 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
     /// @notice TOKEN bought through the AMM (not from inventory) per pool and epoch: the "organic" buy volume that
     ///         volume caps are based on. Measured in afterSwap, which only sees the AMM's part of a swap.
     mapping(PoolId => mapping(uint64 => uint256)) public organicBuyVolume;
+    /// @notice Quote currency given to in-range LPs from fills (the LP-fee part of each fill), per pool.
+    mapping(PoolId => uint256) public lpFeesDonated;
 
     /// @notice Length of an epoch in seconds (volume is recorded per epoch; plans get a new tranche each epoch).
     uint64 public immutable EPOCH_LENGTH;
@@ -91,7 +94,6 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
     error SideLocked();
     error FeeOnTransferToken();
     error InsufficientBalance();
-    error NativeOnlyFromPoolManager();
 
     uint256 private constant BPS = 10_000;
     uint256 private constant PIPS = 1_000_000;
@@ -123,7 +125,7 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
             beforeRemoveLiquidity: false,
             afterRemoveLiquidity: false,
             beforeSwap: true, // record the oracle observation, then fill part of buys
-            afterSwap: true, // organic buy volume (and later the LP fee donation)
+            afterSwap: true, // organic buy volume
             beforeDonate: false,
             afterDonate: false,
             beforeSwapReturnDelta: true, // partial fill
@@ -174,13 +176,18 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
         PoolBook storage b = books[id];
         if (amount > b.proceeds) revert InsufficientBalance();
         b.proceeds -= amount;
-        (configs[id].tokenIsCurrency0 ? key.currency1 : key.currency0).transfer(to, amount);
+        Currency quote = configs[id].tokenIsCurrency0 ? key.currency1 : key.currency0;
+        // Proceeds are held as ERC-6909 claims in the PoolManager: burn them and take the tokens out to `to`.
+        poolManager.unlock(abi.encode(quote, to, amount));
         emit ProceedsWithdrawn(id, to, amount);
     }
 
-    /// @dev Native quote currency arrives from the PoolManager when a fill is paid in ETH.
-    receive() external payable {
-        if (msg.sender != address(poolManager)) revert NativeOnlyFromPoolManager();
+    /// @dev Only reachable through `withdrawProceeds` (the PoolManager calls back the contract that unlocked it).
+    function unlockCallback(bytes calldata data) external onlyPoolManager returns (bytes memory) {
+        (Currency quote, address to, uint256 amount) = abi.decode(data, (Currency, address, uint256));
+        poolManager.burn(address(this), quote.toId(), amount);
+        poolManager.take(quote, to, amount);
+        return "";
     }
 
     // ------------------------------------------------------------------ views
@@ -221,8 +228,12 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
         (uint256 tokensOut, uint256 pay, uint256 lpFeePart) = _quoteFill(id, cfg, params);
         if (tokensOut == 0) return (this.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
 
-        _book(id, tokensOut, pay);
-        _settleFill(sender, key, cfg.tokenIsCurrency0, tokensOut, pay, lpFeePart);
+        // L9: the LP-fee part of the payment goes to in-range LPs, as if the filled part had gone through the AMM.
+        // With no liquidity in range, donate() would revert and kill the buy (L15), so the plan keeps it instead.
+        uint256 donation = (lpFeePart != 0 && poolManager.getLiquidity(id) != 0) ? lpFeePart : 0;
+        _book(id, tokensOut, pay - donation);
+        if (donation != 0) lpFeesDonated[id] += donation;
+        _settleFill(sender, key, cfg.tokenIsCurrency0, tokensOut, pay, donation);
 
         // Hook delta: positive = owed to the hook. Exact-in: specified = quote; exact-out: specified = TOKEN.
         return (
@@ -245,24 +256,31 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
         b.filledThisBlock += uint128(tokensOut);
     }
 
-    /// @dev Put TOKEN into the PoolManager for the buyer, take the buyer's payment, and report the fill: the pool's
-    ///      Swap event only shows the AMM's part (OpenZeppelin IHookEvents convention: positive = into the hook).
+    /// @dev Put TOKEN into the PoolManager for the buyer, take the buyer's payment (less the LP donation, which is
+    ///      donated to in-range LPs from the same payment), and report the fill: the pool's Swap event only shows
+    ///      the AMM's part (OpenZeppelin IHookEvents convention: positive = into the hook).
     function _settleFill(
         address sender,
         PoolKey calldata key,
         bool tokenIs0,
         uint256 tokensOut,
         uint256 pay,
-        uint256 lpFeePart
+        uint256 donation
     ) private {
         (Currency token, Currency quote) = tokenIs0 ? (key.currency0, key.currency1) : (key.currency1, key.currency0);
         token.settle(poolManager, address(this), tokensOut, false);
-        quote.take(poolManager, address(this), pay, false);
+        // Take the payment as ERC-6909 claims, not tokens: mid-swap the buyer hasn't paid yet, and a token
+        // transfer would need the PoolManager to already hold that much of the quote currency.
+        quote.take(poolManager, address(this), pay - donation, true);
+        if (donation != 0) {
+            if (tokenIs0) poolManager.donate(key, 0, donation, "");
+            else poolManager.donate(key, donation, 0, "");
+        }
         int128 t = int128(int256(tokensOut));
         int128 p = int128(int256(pay));
         bytes32 id = PoolId.unwrap(key.toId());
-        if (tokenIs0) emit HookSwap(id, sender, -t, p, 0, uint128(lpFeePart));
-        else emit HookSwap(id, sender, p, -t, uint128(lpFeePart), 0);
+        if (tokenIs0) emit HookSwap(id, sender, -t, p, 0, uint128(donation));
+        else emit HookSwap(id, sender, p, -t, uint128(donation), 0);
     }
 
     /// @dev `delta` here is the AMM's part only: v4 subtracts the hook's fill after this callback (Hooks.afterSwap).
@@ -360,7 +378,7 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
     }
 
     /// @dev sqrtPriceX96² / 2^96 (price in Q96). At most ~2^226, so the bps multiplications above cannot overflow.
-    function _squared(uint160 s) private pure returns (uint256) {
+    function _squared(uint160 s) internal pure returns (uint256) {
         return FullMath.mulDiv(s, s, 1 << 96);
     }
 
@@ -384,20 +402,20 @@ contract CooldownHook is BaseOracleHook, IHookEvents, Ownable {
 
     /// @dev Pool price as ratio / scale = currency1 per currency0. Exact when sqrtPrice fits in 128 bits; otherwise
     ///      scaled down by 2^64 with the rounding direction the caller asks for (as v3's OracleLibrary.getQuoteAtTick).
-    function _ratio(uint160 s, bool roundUp) private pure returns (uint256 ratio, uint256 scale) {
+    function _ratio(uint160 s, bool roundUp) internal pure returns (uint256 ratio, uint256 scale) {
         if (s <= type(uint128).max) return (uint256(s) * s, 1 << 192);
         ratio = roundUp ? FullMath.mulDivRoundingUp(s, s, 1 << 64) : FullMath.mulDiv(s, s, 1 << 64);
         scale = 1 << 128;
     }
 
     /// @dev TOKEN bought with `quoteAmount` at `price` (rounded down: the buyer gets no more than they paid for).
-    function _tokensFor(uint256 quoteAmount, uint160 price, bool tokenIs0) private pure returns (uint256) {
+    function _tokensFor(uint256 quoteAmount, uint160 price, bool tokenIs0) internal pure returns (uint256) {
         (uint256 r, uint256 sc) = _ratio(price, tokenIs0); // TOKEN0: ratio is the divisor, so round it up
         return tokenIs0 ? FullMath.mulDiv(quoteAmount, sc, r) : FullMath.mulDiv(quoteAmount, r, sc);
     }
 
     /// @dev Quote needed for `tokenAmount` at `price` (rounded up: the insider is never short-changed).
-    function _quoteFor(uint256 tokenAmount, uint160 price, bool tokenIs0) private pure returns (uint256) {
+    function _quoteFor(uint256 tokenAmount, uint160 price, bool tokenIs0) internal pure returns (uint256) {
         (uint256 r, uint256 sc) = _ratio(price, tokenIs0); // TOKEN1: ratio is the divisor, so round it down
         return tokenIs0 ? FullMath.mulDivRoundingUp(tokenAmount, r, sc) : FullMath.mulDivRoundingUp(tokenAmount, sc, r);
     }

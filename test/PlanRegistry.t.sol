@@ -213,7 +213,7 @@ contract PlanRegistryTest is Test, Deployers {
         uint256 id = _livePlan(alice, 100e18, alicePay, PACE);
         _buy(-2e18);
         (, uint256 proceeds) = _inv();
-        assertEq(proceeds, 1e18, "50% of the 2e18 buy was filled");
+        assertEq(proceeds, 0.997e18, "50% of the 2e18 buy was filled, less the 0.3% LP fee donated to LPs");
         uint256 owed = reg.claimable(id);
         // Per-share accounting rounds down, so the registry never owes more than it holds (dust stays behind).
         assertLe(owed, proceeds);

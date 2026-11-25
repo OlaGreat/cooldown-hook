@@ -6,7 +6,7 @@ Unlocked tokens can't be dumped into the pool. When someone buys, the hook fills
 
 Built for the UHI11 Uniswap Hookathon (Atrium).
 
-> **Status: work in progress.** The fill engine (`CooldownHook`) and the plan rules (`PlanRegistry`), including per-epoch pace and volume caps, are built and tested. Still to come: the LP fee share, the Sablier adapter and a dashboard. Each defence below is marked as built or planned.
+> **Status: work in progress.** The fill engine (`CooldownHook`) and the plan rules (`PlanRegistry`), including per-epoch pace and volume caps, are built and tested. Still to come: the Sablier adapter and a dashboard. Each defence below is marked as built or planned.
 
 ## Why
 
@@ -27,7 +27,8 @@ On Ethereum, three-quarters of insider on-chain selling goes through Uniswap poo
 3. **Epochs.** Selling runs in epochs (one day by default). Once per epoch anyone can call `rollover`. It credits each plan's proceeds, takes back what didn't sell, and puts a new **tranche** on sale for each active plan. The tranche is at most one day of the plan's pace, and all of a pool's tranches together can be capped at a share of the average organic buy volume of the last 28 epochs. A plan asking more than the market price sits the epoch out.
 4. **Fills.** On every buy, `CooldownHook` fills up to a set share (`fillBps`) from the tranches on sale, in `beforeSwap` with a return delta. The AMM swaps the rest. Fills split between plans in proportion to their tranches, so the swap path never loops over plans.
 5. **Price.** The fill price is the best of spot, TWAP and the highest minimum price among the plans on sale, plus the pool's LP fee. By default (`maxPremiumBps = 0`) a fill only happens at spot, which is the AMM's own first-unit price. So the buyer pays no more than the pool alone would charge. After a price drop (spot below TWAP), nothing is filled.
-6. **Exit.** Leaving takes a public exit notice plus the same cooling-off. The plan keeps selling during the notice, and the unsold tokens are returned at the end.
+6. **LPs keep their fees.** The LP-fee part of every fill is donated to in-range LPs (`PoolManager.donate`), so LPs earn the same fee rate on filled volume as on AMM volume. The rest of the payment is held for the plans as ERC-6909 claims in the PoolManager, and paid out through `claim`.
+7. **Exit.** Leaving takes a public exit notice plus the same cooling-off. The plan keeps selling during the notice, and the unsold tokens are returned at the end.
 
 ## Threat model
 
@@ -43,12 +44,14 @@ On Ethereum, three-quarters of insider on-chain selling goes through Uniswap poo
 | L8 | Several plans competing for fills | Each epoch's tranches are sized by pace, and fills and proceeds split by tranche. Late joiners don't share earlier proceeds | Built | `test_FillsSplitByPace`, `test_LateJoinerDoesNotShareEarlierProceeds`, `testFuzz_NothingCreatedOrLost` |
 | — | Selling faster than the published pace | The hook only holds this epoch's tranches, at most one day of pace each. If nobody calls `rollover`, selling slows down rather than speeding up | Built | `test_PaceCapsSalesPerEpoch`, `test_NoRollover_SellingSlowsDown`, `test_AmendPace_OnlyAfterCoolingOff` |
 | — | A stranger freezes a pool, by filling its plan slots or by setting a floor no one can sell under | Only insiders the admin approved can create plans. A plan asking above the market sits the epoch out and doesn't set the floor | Built | `test_OnlyApprovedInsidersCanCreatePlans`, `test_PlanAskingAboveMarket_SitsOutWithoutBlockingOthers` |
-| L9 | LPs lose fee income on filled volume | Pay the LP-fee part of each fill to in-range LPs with `donate` | Planned. Today the buyer pays the LP fee on fills, and it goes to the insider | — |
+| L9 | LPs lose fee income on filled volume | The LP-fee part of each fill is donated to in-range LPs. LPs earn the same fee rate on filled volume as on AMM volume | Built | `test_FullFill_DonationIsExactlyTheLpFeePart`, `test_LpCollectsTheDonation`, `testFuzz_LpsEarn*` |
 | L10 | Gaming a plan by amending it at a good moment | Amendments take effect only after the cooling-off. Raising the minimum price is the one immediate change | Built | `test_AmendPending_RestartsCoolingOff`, `test_AmendMinPrice_OnlyAfterCoolingOff`, `test_RaiseMinPrice_IsImmediate` |
 | L11 | Insider hedges with perps or sells OTC | Out of scope. Tokens inside Cooldown can only leave through the plan | Stated limit | — |
-| L12 | Fee-on-transfer or rebasing tokens | Deposits are checked by balance difference and rejected if short | Built (check); test to come | — |
+| L12 | Fee-on-transfer or rebasing tokens | Deposits are checked by balance difference and rejected if short | Built (fee-on-transfer); rebasing tokens not supported | `test_Deposit_FeeOnTransferToken_Reverts`, `test_CreatePlan_FeeOnTransferToken_Reverts` |
 | L13 | Gas cost on the swap path | No loops over plans in `beforeSwap` | Built; gas report to come | — |
-| L15 | `donate` reverts when no liquidity is in range, which would kill the whole buy | Check liquidity before donating | Planned with L9 | `test/spike/FillMechanics.t.sol` |
+| L15 | `donate` reverts when no liquidity is in range, which would kill the whole buy | Donate only when liquidity is in range; otherwise the plan keeps that part | Built | `test_NoLiquidityInRange_BuyStillWorks_PlanKeepsTheFee` |
+| — | A fill payment larger than the PoolManager's current balance of the quote currency (found by our tests): mid-swap the buyer hasn't paid yet | Fill payments are taken as ERC-6909 claims, not tokens; they're turned into tokens only at payout | Built | `test_FillPaymentLargerThanPoolManagerBalance`, `test_ExtremeHighPrice_*` |
+| — | Re-entry through a payout address (ETH payouts) | Every state-changing registry call is guarded | Built | `test_NativeQuote_PayoutCannotReenter` |
 | L16 | Fills don't appear in the pool's `Swap` event | `HookSwap` event (OpenZeppelin `IHookEvents`) on every fill | Built | `test_HookSwapEventReportsFill` |
 | — | Buyer's own price limit | No fill at a price outside the buyer's `sqrtPriceLimitX96` | Built | `test_RespectsBuyerPriceLimit` |
 
@@ -63,7 +66,7 @@ On Ethereum, three-quarters of insider on-chain selling goes through Uniswap poo
 |---|---|
 | `src/CooldownHook.sol` | The hook: partial fills, pricing, block cap, oracle, organic buy volume per epoch, inventory and proceeds per pool |
 | `src/PlanRegistry.sol` | Approved insiders, plans, cooling-off, amendments, exit notices, epoch rollover (pace and volume caps), proceeds accounting, pool floor. Owns the hook |
-| `test/` | Foundry tests, including the spike (`test/spike/`) that pinned down v4's delta signs, `Swap` event and `donate` behaviour |
+| `test/` | Foundry tests: unit and edge-case suites for the hook and registry, LP fee share, pricing math over the full v4 price range (`CooldownHook.Math.t.sol`), invariant tests driving random sequences of buys, sells, time jumps and plan actions (`test/invariant/`), and the spike (`test/spike/`) that pinned down v4's delta signs, `Swap` event and `donate` behaviour |
 | `research/q1/` | The unlock study: scripts, method, results |
 | `docs/COOLDOWN.md` | Design notes and build plan |
 

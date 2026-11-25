@@ -6,7 +6,7 @@ Unlocked tokens can't be dumped into the pool. When someone buys, the hook fills
 
 Built for the UHI11 Uniswap Hookathon (Atrium).
 
-> **Status: work in progress.** The fill engine (`CooldownHook`) and the plan rules (`PlanRegistry`), including per-epoch pace and volume caps, are built and tested. Still to come: the Sablier adapter and a dashboard. Each defence below is marked as built or planned.
+> **Status: work in progress.** The fill engine (`CooldownHook`) and the plan rules (`PlanRegistry`), including per-epoch pace and volume caps, are built and tested. The Sablier adapter is built and tested against the real Sablier contracts on a Base fork. Still to come: a dashboard. Each defence below is marked as built or planned.
 
 ## Why
 
@@ -35,7 +35,7 @@ On Ethereum, three-quarters of insider on-chain selling goes through Uniswap poo
 | # | Risk | Defence | Status | Tests |
 |---|---|---|---|---|
 | L1 | Buyers don't reach the Cooldown pool | Fills are at the pool's first-unit price, so a buyer is never worse off and is better off on larger buys (more tokens for the same payment). Hook to be submitted to Uniswap's routing allowlist | Built (pricing); allowlist pending | `testFuzz_BuyerNeverWorseOff_*`, `test_BigBuy_BuyerGetsMoreTokens` |
-| L2 | The stream's creator cancels a Sablier stream and takes back the unvested tokens | Accept only non-cancelable streams | Planned (Sablier adapter) | — |
+| L2 | The stream's creator cancels a Sablier stream and takes back the unvested tokens | `SablierAdapter` accepts only non-cancelable streams (a team can make a stream non-cancelable with Sablier's `renounce`). Once enrolled, the insider can't withdraw from the stream directly | Built | `test_Enroll_RejectsCancelableStream_UntilRenounced`, `test_AfterEnroll_TeamCannotCancel`, `test_AfterEnroll_InsiderCannotWithdrawFromTheStream`, `test_Fork_RealStream_EnrollPullExit` |
 | L3 | Insider withdraws from Cooldown and dumps | No instant exit: public notice plus cooling-off. Only the registry can move tokens out of the hook | Built | `test_ExitNeedsNoticeAndCoolingOff`, `test_PendingPlan_ExitAlsoNeedsNotice`, `test_InsiderCannotTouchHookDirectly` |
 | L4 | Only part of an allocation is enrolled | Each plan declares the insider's total allocation, so the enrolled share is public | Built (data); dashboard planned | — |
 | L5 | Price manipulation: push spot down, then buy insider tokens cheap | No fill below TWAP. With a premium allowed, the fill is at TWAP, not spot. No fills until the oracle holds a full TWAP window | Built | `test_Manipulation_*`, `test_NoFill_BeforeTwapWindowHasPassed`, `test_NoFill_WhenOracleCannotHoldTheWindow` |
@@ -65,6 +65,7 @@ On Ethereum, three-quarters of insider on-chain selling goes through Uniswap poo
 | Path | What it is |
 |---|---|
 | `src/CooldownHook.sol` | The hook: partial fills, pricing, block cap, oracle, organic buy volume per epoch, inventory and proceeds per pool |
+| `src/SablierAdapter.sol` | Puts Sablier vesting streams under Cooldown plans (see Partner integrations) |
 | `src/PlanRegistry.sol` | Approved insiders, plans, cooling-off, amendments, exit notices, epoch rollover (pace and volume caps), proceeds accounting, pool floor. Owns the hook |
 | `test/` | Foundry tests: unit and edge-case suites for the hook and registry, LP fee share, pricing math over the full v4 price range (`CooldownHook.Math.t.sol`), invariant tests driving random sequences of buys, sells, time jumps and plan actions (`test/invariant/`), and the spike (`test/spike/`) that pinned down v4's delta signs, `Swap` event and `donate` behaviour |
 | `research/q1/` | The unlock study: scripts, method, results |
@@ -81,7 +82,14 @@ forge test
 
 ## Partner integrations
 
-None yet. Sablier Lockup is planned (only non-cancelable streams will be accepted), and this section will list the exact code locations once it's integrated.
+**Sablier Lockup v4.0**: vesting streams flow into Cooldown plans instead of insiders' wallets.
+
+- [`src/SablierAdapter.sol`](src/SablierAdapter.sol):
+  - `enroll` (line 113) takes a stream in two ways. In transfer mode the insider moves the stream NFT in; in direct mode the team streams straight to the adapter and names the beneficiary with `assignBeneficiary`. It rejects cancelable streams (line 121), streams of another token, and beneficiaries the registry hasn't approved.
+  - `pull` (line 157), callable by anyone, withdraws what has vested with `withdraw{value: fee}` (line 171), paying Sablier's `calculateMinFeeWei`. `_route` (line 182) puts it into the plan: it creates the plan on the first pull and uses `PlanRegistry.topUp` after that.
+  - `exit` (line 234) runs after the plan's notice and cooling-off. It returns unsold tokens and hands back the stream NFT if it is transferable; otherwise later vesting is forwarded to the beneficiary.
+- [`src/interfaces/ISablierLockupMinimal.sol`](src/interfaces/ISablierLockupMinimal.sol): the Lockup functions used, with the behaviour each relies on. Checked against Sablier's source (`sablier-labs/evm-monorepo`, tag `lockup@v4.0`).
+- Tests: [`test/SablierAdapter.t.sol`](test/SablierAdapter.t.sol) (32 tests, with a test double that copies Lockup v4.0's withdraw, fee, transfer and cancel rules) and [`test/fork/SablierAdapter.fork.t.sol`](test/fork/SablierAdapter.fork.t.sol). The fork test uses the real Lockup v4.0 (`0xc19a09A6…5c07C0A`) and Uniswap v4 PoolManager on Base, and a live vesting stream: it enrols, pulls and exits. Run it with `BASE_RPC_URL=<archive RPC> forge test --match-path "test/fork/*"`; without the variable it is skipped.
 
 ## Credits
 
@@ -90,4 +98,5 @@ None yet. Sablier Lockup is planned (only non-cancelable streams will be accepte
 - [Uniswap v4-core](https://github.com/Uniswap/v4-core): `FullMath`, `TickMath`, `StateLibrary`, and the test utilities (`Deployers`)
 - [Solmate](https://github.com/transmissions11/solmate): `MockERC20` in tests
 - [forge-std](https://github.com/foundry-rs/forge-std)
+- [Sablier](https://sablier.com) Lockup v4.0: the integration in `src/SablierAdapter.sol`, written against its published interfaces
 - Data: [Sablier](https://sablier.com) Lockup contracts (on-chain events), [DefiLlama](https://defillama.com) prices, [eth-labels](https://github.com/dawsbot/eth-labels) address labels, Etherscan and PublicNode RPC

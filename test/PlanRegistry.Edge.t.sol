@@ -270,6 +270,47 @@ contract PlanRegistryEdgeTest is CooldownFixture {
         reg.activate(id);
     }
 
+    // ------------------------------------------------------------------ topUp
+
+    function test_TopUp_AddsToReserve_SoldAtPace() public {
+        uint256 id = _live(alice, 5e18, PACE);
+        assertEq(reg.onSale(id), 5e18);
+        vm.prank(alice);
+        reg.topUp(id, 95e18);
+        assertEq(reg.getPlan(id).amount, 100e18);
+        assertEq(reg.remaining(id), 100e18);
+        _nextEpoch();
+        reg.rollover(k);
+        assertEq(reg.onSale(id), PACE, "the topped-up plan still sells one day of pace at a time");
+    }
+
+    function test_TopUp_PendingPlan() public {
+        uint256 id = _create(alice, k, 1e18, PACE, 0, alicePay);
+        vm.prank(alice);
+        reg.topUp(id, 2e18);
+        assertEq(reg.remaining(id), 3e18);
+    }
+
+    function test_TopUp_Reverts() public {
+        uint256 id = _create(alice, k, 1e18, PACE, 0, alicePay);
+        vm.prank(bob);
+        vm.expectRevert(PlanRegistry.NotPlanOwner.selector);
+        reg.topUp(id, 1e18);
+        vm.startPrank(alice);
+        vm.expectRevert(PlanRegistry.ZeroAmount.selector);
+        reg.topUp(id, 0);
+        reg.noticeExit(id);
+        vm.expectRevert(PlanRegistry.ExitNoticeGiven.selector);
+        reg.topUp(id, 1e18);
+        vm.stopPrank();
+        _wait(COOL);
+        vm.prank(alice);
+        reg.exit(id);
+        vm.prank(alice);
+        vm.expectRevert(PlanRegistry.WrongStatus.selector);
+        reg.topUp(id, 1e18);
+    }
+
     // ------------------------------------------------------------------ limits
 
     function test_MaxActivePlans() public {

@@ -115,6 +115,7 @@ contract PlanRegistry is Ownable, ReentrancyGuard {
         uint64 activatesAt
     );
     event PlanActivated(uint256 indexed planId);
+    event PlanToppedUp(uint256 indexed planId, uint128 amount);
     event InsiderSet(PoolId indexed poolId, address indexed insider, bool approved);
     event PlanAmended(uint256 indexed planId, Terms terms, uint64 effectiveAt);
     event MinPriceRaised(uint256 indexed planId, uint160 minSqrtPriceX96);
@@ -233,6 +234,22 @@ contract PlanRegistry is Ownable, ReentrancyGuard {
         pl.declaredAllocation = declaredAllocation;
         pl.terms = terms;
         emit PlanCreated(id, poolId, msg.sender, amount, declaredAllocation, terms, pl.activatesAt);
+    }
+
+    /// @notice Add TOKEN to an existing plan under its current terms (e.g. newly vested tokens from a stream). The
+    ///         tokens join the plan's reserve and are sold no faster than its pace. Not allowed once an exit is noticed.
+    function topUp(uint256 id, uint128 amount) external nonReentrant onlyPlanOwner(id) {
+        Plan storage pl = plans[id];
+        if (pl.status != Status.Pending && pl.status != Status.Active) revert WrongStatus();
+        if (pl.exitAt != 0) revert ExitNoticeGiven();
+        if (amount == 0) revert ZeroAmount();
+        IERC20 token = IERC20(Currency.unwrap(_token(pools[pl.poolId])));
+        uint256 before = token.balanceOf(address(this));
+        token.safeTransferFrom(msg.sender, address(this), amount);
+        if (token.balanceOf(address(this)) - before != amount) revert FeeOnTransferToken();
+        pl.amount += amount;
+        pl.reserve += amount;
+        emit PlanToppedUp(id, amount);
     }
 
     /// @notice Make a plan active once its cooling-off has passed. Anyone can call this. Its first tranche is cut

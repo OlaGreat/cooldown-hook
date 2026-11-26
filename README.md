@@ -80,6 +80,37 @@ forge build
 forge test
 ```
 
+## Deploy
+
+Two Foundry scripts. The addresses below were checked on-chain on 2026-11-25.
+
+```shell
+# 1. CooldownHook (CREATE2-mined so its address carries the hook flags), PlanRegistry, SablierAdapter
+POOL_MANAGER=0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408 \
+SABLIER_LOCKUP=0xA65A1ecEf02C2B9BDc604951c6A6D02335D4532e \
+forge script script/DeployCooldown.s.sol --rpc-url https://sepolia.base.org --broadcast --account <your keystore>
+
+# 2. Demo: two demo tokens, a seeded Cooldown pool registered with the registry, insiders approved,
+#    and a 90-day non-cancelable Sablier stream of the demo token to the deployer
+LIQUIDITY_ROUTER=0x37429cd17cb1454c34e7f50b09725202fd533039 \
+forge script script/SetupDemo.s.sol --rpc-url https://sepolia.base.org --broadcast --account <your keystore>
+```
+
+Both scripts write their addresses to `deployments/<chainId>.json` and `deployments/<chainId>-demo.json`.
+
+| Base Sepolia (84532) | Address |
+|---|---|
+| Uniswap v4 PoolManager | `0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408` |
+| Uniswap v4 PoolModifyLiquidityTest / PoolSwapTest | `0x37429cd17cb1454c34e7f50b09725202fd533039` / `0x8b5bcc363dde2614281ad875bad385e0a785d3b9` |
+| Sablier Lockup v4.0 | `0xA65A1ecEf02C2B9BDc604951c6A6D02335D4532e` |
+
+Rehearsed end to end on a local fork of Base Sepolia, against these real contracts:
+1. Deploy and run the demo setup.
+2. Enrol the demo stream through the adapter.
+3. Wait out the cooling-off, activate, then roll over: one day of pace goes on sale.
+4. Buy 10 dUSD of the token. 30% of the buy was filled from the plan: 2.991 tokens sold, 2.991 dUSD to the plan, and 0.009 dUSD (the 0.3% LP fee) donated to LPs.
+5. Claim the proceeds.
+
 ## Partner integrations
 
 **Sablier Lockup v4.0**: vesting streams flow into Cooldown plans instead of insiders' wallets.

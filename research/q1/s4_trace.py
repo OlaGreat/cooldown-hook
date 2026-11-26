@@ -10,9 +10,16 @@ import sqlite3
 import sys
 import urllib.request
 
-from lib import CACHE, CHAIN, _rpc_cache, _rpc_key, LOG_STEP, block_ts, cached_json, etherscan, flush_rpc_cache, get_logs, rpc_batch, save_json
+from lib import CACHE, CHAIN, _rpc_cache, _rpc_key, LOG_STEP, block_ts, cached_json, etherscan, flush_rpc_cache, get_logs, last_block_at, BASE_DATA_END, rpc_batch, save_json
 
 DAY = 86400
+
+
+def window_end(lot) -> int:
+    """Last block of a lot's 30-day follow-up. Base: found from the timestamp (block time changed 2026-11-05)."""
+    if CHAIN == "base":
+        return min(last_block_at(lot["ts"] + WINDOW), BASE_DATA_END)
+    return lot["block"] + BLOCKS_30D
 WINDOW = 30 * DAY
 if CHAIN == "ethereum":
     BLOCKS_30D = 30 * 7200 + 2000  # ~12s blocks, plus margin; the 30-day check itself uses timestamps
@@ -20,7 +27,7 @@ if CHAIN == "ethereum":
     UNI_V3_FACTORY = "0x1f98431c8ad98523631ae4a59f267346ea31f984"
     UNI_V4_POOLMANAGER = "0x000000000004444c5dc75cb358380d2e3de08a90"
 else:
-    BLOCKS_30D = 30 * 43200  # exactly 2 s blocks on Base
+    BLOCKS_30D = None  # Base: block time changed on 2026-11-05, so windows end at a timestamp (see `window_end`)
     # Source: Uniswap docs deployment pages (Base), fetched 2026-11-23. Checked on-chain the same day: the v2 and v3
     # factories return the WETH/USDC pool and that pool's factory() returns them; PoolManager emits v4 Swap events.
     UNI_V2_FACTORY = "0x8909dc15e40173ff4699343b6eb8132c65e18ec6"
@@ -303,7 +310,7 @@ def token_transfers(wallet, token, lo, hi):
 
 def base_outflows(wallet, token, lots):
     """Base: the wallet's outgoing transfers of `token` inside any lot's 30-day window, from raw Transfer logs."""
-    spans = sorted((l["block"], l["block"] + BLOCKS_30D) for l in lots)
+    spans = sorted((l["block"], window_end(l)) for l in lots)
     merged = []
     for a, b in spans:
         if merged and a <= merged[-1][1] + 1:
@@ -343,7 +350,7 @@ def base_group_outflows(token, children):
     for w, ls in children.items():
         for l in ls:
             a = l["block"] - l["block"] % LOG_STEP
-            while a <= l["block"] + BLOCKS_30D:
+            while a <= window_end(l):
                 active[a].add(w)
                 a += LOG_STEP
     calls = []
@@ -383,7 +390,7 @@ def run_wallet(wallet, token, lots, hop, out, pre_rows=None):
     """FIFO-attribute the wallet's outflows to lots inside their 30-day windows; write category amounts to `out`."""
     lots.sort(key=lambda l: (l["block"], l["ts"]))
     lo = lots[0]["block"]
-    hi = lots[-1]["block"] + BLOCKS_30D
+    hi = max(window_end(l) for l in lots)
     if pre_rows is not None:
         transfers = pre_rows
     elif CHAIN == "base":

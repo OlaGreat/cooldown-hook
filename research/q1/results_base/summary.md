@@ -9,19 +9,19 @@ Withdrawals scored: 3,128 transactions · population withdrawals 3,527 ($168,536
 
 | Category | USD | Share |
 |---|---:|---:|
-| U: Uniswap swap | $3,259,177 | 1.9% |
-| D: Other on-chain sale (ETH / cash-like) | $6,982,942 | 4.1% |
+| U: Uniswap swap | $3,261,068 | 1.9% |
+| D: Other on-chain sale (ETH / cash-like) | $6,983,232 | 4.1% |
 | X: Sent to exchange | $0 | 0.0% |
 | M: Sent to market maker / OTC | $0 | 0.0% |
 | B: Bridged or burned | $3,235 | 0.0% |
-| C: Into a contract (staking, vault, other) | $54,576,607 | 32.4% |
-| W: Unlabelled wallet, fate unknown | $84,867,143 | 50.4% |
-| H: Held 30+ days | $18,847,332 | 11.2% |
+| C: Into a contract (staking, vault, other) | $54,649,866 | 32.4% |
+| W: Unlabelled wallet, fate unknown | $84,867,144 | 50.4% |
+| H: Held 30+ days | $18,771,893 | 11.1% |
 
 - **Uniswap share of all withdrawn value (headline): 1.9%**
 - Sold on-chain (U + D): 6.1%. Uniswap's slice of on-chain selling: 31.8%
 - Sent to exchanges or market makers (X + M): 0.0%
-- Moved out of the wallet within 30 days (everything except H): 88.8%
+- Moved out of the wallet within 30 days (everything except H): 88.9%
 - **Uniswap share of what was moved:** 2.2%
 
 **Top 15 tokens by withdrawn value**
@@ -45,14 +45,14 @@ Withdrawals scored: 3,128 transactions · population withdrawals 3,527 ($168,536
 | ANZ `0xeec46833…` | $446,475 | 4% | 16% | 0% | 0% | 34% | 0% | 46% |
 
 - Robustness: Uniswap share **without the largest token (KTA)**: 3.0%
-- Robustness: **equal weight per token** (mean of per-token Uniswap shares, n=91): 12.6%
+- Robustness: **equal weight per token** (mean of per-token Uniswap shares, n=91): 12.8%
 - Tokens with any Uniswap selling: 47 of 91
 
 **Largest "into a contract" destinations** (descriptive only, categories unchanged)
 
 | Contract | Label | USD | Share of C |
 |---|---|---:|---:|
-| `0x321b7ff75154472b18edb199033ff4d116f340ff` | (no label) | $33,738,272 | 62% |
+| `0x321b7ff75154472b18edb199033ff4d116f340ff` | (no label) | $33,811,531 | 62% |
 | `0xe576638a9f2ad99ee9dd6f4acbb83217566d8e18` | (no label) | $8,879,413 | 16% |
 | `0xb98c948cfa24072e58935bc004a8a7b376ae746a` | (no label) | $2,296,950 | 4% |
 | `0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb` | (no label) | $1,282,423 | 2% |

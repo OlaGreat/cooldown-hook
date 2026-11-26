@@ -230,13 +230,31 @@ def rpc_batch(calls, chunk: int = 50, passes: int = 8):
 
 
 # ---------- Base helpers ----------
-BASE_GENESIS_TS = 1686789347  # Base block 0; blocks are exactly 2 s apart (checked at blocks 0, 1, 16.8M and 50.3M)
+BASE_GENESIS_TS = 1686789347  # Base block 0
+# Base blocks were exactly 2 s apart up to block 53,556,127 (2026-11-05 18:00:01 UTC) and exactly 0.2 s apart after
+# (five blocks per second). Checked against real block timestamps on 2026-11-25: 59 blocks around the switch and up to
+# block 62M, no mismatch. Before that, 2 s was checked at blocks 0, 1, 16.8M and 50.3M.
+BASE_SWITCH_BLOCK = 53_556_127
+BASE_SWITCH_TS = BASE_GENESIS_TS + 2 * BASE_SWITCH_BLOCK
 LOG_STEP = 50_000  # the node's maximum block range for eth_getLogs
+# Data cut-off for Base follow-ups: no query goes past this block (2026-11-25 ~13:26 UTC, just below the chain head when
+# the timestamp fix was re-run; it ends a 50,000-block slice). Second-hop windows that would end later are cut here.
+BASE_DATA_END = 62_149_999
 
 
 def block_ts(block: int) -> int:
     assert CHAIN == "base"
-    return BASE_GENESIS_TS + 2 * block
+    if block <= BASE_SWITCH_BLOCK:
+        return BASE_GENESIS_TS + 2 * block
+    return BASE_SWITCH_TS + (block - BASE_SWITCH_BLOCK) // 5
+
+
+def last_block_at(ts: int) -> int:
+    """Base: the last block whose timestamp is <= ts."""
+    assert CHAIN == "base"
+    if ts <= BASE_SWITCH_TS:
+        return (ts - BASE_GENESIS_TS) // 2
+    return BASE_SWITCH_BLOCK + (ts - BASE_SWITCH_TS) * 5 + 4
 
 
 def get_logs(address, topics, lo: int, hi: int):

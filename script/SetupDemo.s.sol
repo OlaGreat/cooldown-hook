@@ -112,21 +112,19 @@ contract SetupDemo is Script {
         uint256 streamId;
         if (lockup != address(0)) {
             token.approve(lockup, type(uint256).max);
-            streamId = ISablierLockupLinearCreate(lockup)
-                .createWithDurationsLL(
-                    CreateWithDurations({
-                    sender: deployer,
-                    recipient: deployer,
-                    depositAmount: 100_000e18,
-                    token: IERC20(address(token)),
-                    cancelable: false,
-                    transferable: true,
-                    shape: "linear"
-                }),
-                    UnlockAmounts({start: 0, cliff: 0}),
-                    0,
-                    Durations({cliff: 0, total: 90 days})
-                );
+            CreateWithDurations memory params = CreateWithDurations({
+                sender: deployer,
+                recipient: deployer,
+                depositAmount: 100_000e18,
+                token: IERC20(address(token)),
+                cancelable: false,
+                transferable: true,
+                shape: "linear"
+            });
+            UnlockAmounts memory unlocks = UnlockAmounts({start: 0, cliff: 0});
+            Durations memory durations = Durations({cliff: 0, total: 90 days});
+            ISablierLockupLinearCreate sablier = ISablierLockupLinearCreate(lockup);
+            streamId = sablier.createWithDurationsLL(params, unlocks, 0, durations);
         }
         vm.stopBroadcast();
 

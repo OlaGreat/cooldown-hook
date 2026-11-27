@@ -123,6 +123,16 @@ type Ctx = {
 
 // ---------------------------------------------------------------- header and KPIs
 
+// How far the chain clock is from this computer's clock, shown when it is more than an hour off (time travel on
+// the local chain). Empty on a real network, where they agree.
+function timeTravel(now: bigint): string {
+  const off = Number(now) - Date.now() / 1000;
+  if (Math.abs(off) < 3600) return "";
+  const days = off / 86400;
+  const span = Math.abs(days) >= 1 ? `${Math.abs(days).toFixed(1)}d` : `${Math.round(Math.abs(off) / 3600)}h`;
+  return ` (${off > 0 ? "+" : "−"}${span} vs real time)`;
+}
+
 function Header(p: {
   d: Deployment;
   snap: Snapshot | null;
@@ -143,7 +153,12 @@ function Header(p: {
       </div>
       <div className="hdr-right">
         <span className="chip">{d.network}</span>
-        {snap && <span className="chip mono">Chain time {chainDate(snap.now)}</span>}
+        {snap && (
+          <span className="chip mono" title="Block timestamp of the latest block. Time-travel buttons move it forward.">
+            Chain time {chainDate(snap.now)}
+            {timeTravel(snap.now)}
+          </span>
+        )}
         {d.devAccounts ? (
           <select value={p.who ?? ""} onChange={(e) => p.setWho(e.target.value)}>
             {Object.keys(d.devAccounts).map((n) => (

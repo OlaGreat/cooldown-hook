@@ -10,3 +10,6 @@ out/
 
 # Dotenv file
 .env
+
+# Local devnet (script/devnet.sh)
+deployments/31337*.json

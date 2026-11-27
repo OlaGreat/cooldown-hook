@@ -111,6 +111,19 @@ Rehearsed end to end on a local fork of Base Sepolia, against these real contrac
 4. Buy 10 dUSD of the token. 30% of the buy was filled from the plan: 2.991 tokens sold, 2.991 dUSD to the plan, and 0.009 dUSD (the 0.3% LP fee) donated to LPs.
 5. Claim the proceeds.
 
+## Dashboard
+
+[`frontend/`](frontend) is a React + viem dashboard. It shows the pool (spot price, TWAP, fill price, floor, epoch), every plan with its cooling-off and exit timers, the Sablier stream, fills split between plans and the AMM, the LP fees paid, and the share of insider supply enrolled. It has buttons for every action: buy and sell, create a plan, enrol and pull a stream, activate, roll over, claim, raise the minimum price, notice exit and exit.
+
+Run it locally against a fork of Base Sepolia, with Cooldown deployed and some activity seeded:
+
+```shell
+script/devnet.sh                          # Anvil fork (chain 31337) + deploy + seed; keep it running
+cd frontend && pnpm install && pnpm dev   # http://127.0.0.1:5173
+```
+
+On the local chain, the dashboard acts as Anvil's test accounts (Insider, Buyer, Keeper) and has time-travel buttons, so cooling-offs and epochs can be shown in a demo. On a real network it uses the browser wallet.
+
 ## Partner integrations
 
 **Sablier Lockup v4.0**: vesting streams flow into Cooldown plans instead of insiders' wallets.

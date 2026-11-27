@@ -1,0 +1,4 @@
+node_modules
+dist
+# written by script/devnet.sh for the local chain
+public/deployments.json

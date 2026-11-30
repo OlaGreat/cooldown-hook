@@ -104,6 +104,17 @@ Both scripts write their addresses to `deployments/<chainId>.json` and `deployme
 | Uniswap v4 PoolModifyLiquidityTest / PoolSwapTest | `0x37429cd17cb1454c34e7f50b09725202fd533039` / `0x8b5bcc363dde2614281ad875bad385e0a785d3b9` |
 | Sablier Lockup v4.0 | `0xA65A1ecEf02C2B9BDc604951c6A6D02335D4532e` |
 
+**Live on Base Sepolia** (deployed 2026-11-30, source verified on Basescan). For the demo, cooling-off and epochs are 1 hour each (the defaults are 3 days and 1 day); the rules are the same.
+
+| Contract | Address |
+|---|---|
+| CooldownHook | [`0x1A88e509Be5765a46D7616f0A1053Ece21a650C8`](https://sepolia.basescan.org/address/0x1A88e509Be5765a46D7616f0A1053Ece21a650C8#code) |
+| PlanRegistry | [`0xbb7dE6894C5A357913E531a667C4Ee40D4780229`](https://sepolia.basescan.org/address/0xbb7dE6894C5A357913E531a667C4Ee40D4780229#code) |
+| SablierAdapter | [`0x5F9F5CF6E77FBa3a5c5319C300aFBe247bAfe716`](https://sepolia.basescan.org/address/0x5F9F5CF6E77FBa3a5c5319C300aFBe247bAfe716#code) |
+| Demo pool (CDT/dUSD, 0.3%) | pool ID `0xf0b470534e76b165952efc64b7b7db4c066985e8e38bb62ef99951dfdfbc5f27`; CDT `0x5427F7d70E30479CE79Ad7E77fdD003E26225ca7`, dUSD `0x984b56488B3e5c95f1B3C4A682f6802d83045602`; Sablier stream 215 enrolled |
+
+To run the dashboard against it: `script/frontend-config.sh 84532 https://base-sepolia-rpc.publicnode.com 65605000 "Base Sepolia"`, then `cd frontend && pnpm dev`.
+
 Rehearsed end to end on a local fork of Base Sepolia, against these real contracts:
 1. Deploy and run the demo setup.
 2. Enrol the demo stream through the adapter.

@@ -124,7 +124,17 @@ export async function walletOf(d: Deployment, devName: string | null): Promise<W
   const eth = (window as unknown as { ethereum?: { request: (a: unknown) => Promise<unknown> } }).ethereum;
   if (!eth) throw new Error("No browser wallet found");
   const [account] = (await eth.request({ method: "eth_requestAccounts" })) as Address[];
-  return createWalletClient({ account, chain, transport: custom(eth) });
+  const wallet = createWalletClient({ account, chain, transport: custom(eth) });
+  // Make sure the wallet signs on this deployment's chain; add the chain if the wallet doesn't know it.
+  if ((await wallet.getChainId()) !== chain.id) {
+    try {
+      await wallet.switchChain({ id: chain.id });
+    } catch {
+      await wallet.addChain({ chain });
+      await wallet.switchChain({ id: chain.id });
+    }
+  }
+  return wallet;
 }
 
 // ---------------------------------------------------------------- prices

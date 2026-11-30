@@ -1,0 +1,9 @@
+{
+  "fee": 3000,
+  "poolId": "0xf0b470534e76b165952efc64b7b7db4c066985e8e38bb62ef99951dfdfbc5f27",
+  "quote": "0x984b56488B3e5c95f1B3C4A682f6802d83045602",
+  "streamId": 215,
+  "tickSpacing": 60,
+  "token": "0x5427F7d70E30479CE79Ad7E77fdD003E26225ca7",
+  "tokenIsCurrency0": true
+}

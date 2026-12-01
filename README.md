@@ -6,7 +6,7 @@ Unlocked tokens can't be dumped into the pool. When someone buys, the hook fills
 
 Built for the UHI11 Uniswap Hookathon (Atrium).
 
-> **Status: work in progress.** The fill engine (`CooldownHook`) and the plan rules (`PlanRegistry`), including per-epoch pace and volume caps, are built and tested. The Sablier adapter is built and tested against the real Sablier contracts on a Base fork. Still to come: a dashboard. Each defence below is marked as built or planned.
+> **Status:** the fill engine (`CooldownHook`), the plan rules (`PlanRegistry`) and the Sablier adapter are built, tested and **live on Base Sepolia** (source verified; see [Deploy](#deploy)). There is a React dashboard ([Dashboard](#dashboard)). Each defence below is marked as built or planned.
 
 ## Why
 
@@ -34,10 +34,10 @@ On Ethereum, three-quarters of insider on-chain selling goes through Uniswap poo
 
 | # | Risk | Defence | Status | Tests |
 |---|---|---|---|---|
-| L1 | Buyers don't reach the Cooldown pool | Fills are at the pool's first-unit price, so a buyer is never worse off and is better off on larger buys (more tokens for the same payment). Hook to be submitted to Uniswap's routing allowlist | Built (pricing); allowlist pending | `testFuzz_BuyerNeverWorseOff_*`, `test_BigBuy_BuyerGetsMoreTokens` |
+| L1 | Buyers don't reach the Cooldown pool | Fills are at the pool's first-unit price, so a buyer is never worse off and is better off on larger buys (more tokens for the same payment). Uniswap's V4 Quoter quotes swaps through the hook, fill included (checked on Base Sepolia, see [Deploy](#deploy)). Routing allowlist submission to Uniswap Labs pending | Built (pricing, quoting); allowlist pending | `testFuzz_BuyerNeverWorseOff_*`, `test_BigBuy_BuyerGetsMoreTokens` |
 | L2 | The stream's creator cancels a Sablier stream and takes back the unvested tokens | `SablierAdapter` accepts only non-cancelable streams (a team can make a stream non-cancelable with Sablier's `renounce`). Once enrolled, the insider can't withdraw from the stream directly | Built | `test_Enroll_RejectsCancelableStream_UntilRenounced`, `test_AfterEnroll_TeamCannotCancel`, `test_AfterEnroll_InsiderCannotWithdrawFromTheStream`, `test_Fork_RealStream_EnrollPullExit` |
 | L3 | Insider withdraws from Cooldown and dumps | No instant exit: public notice plus cooling-off. Only the registry can move tokens out of the hook | Built | `test_ExitNeedsNoticeAndCoolingOff`, `test_PendingPlan_ExitAlsoNeedsNotice`, `test_InsiderCannotTouchHookDirectly` |
-| L4 | Only part of an allocation is enrolled | Each plan declares the insider's total allocation, so the enrolled share is public | Built (data); dashboard planned | — |
+| L4 | Only part of an allocation is enrolled | Each plan declares the insider's total allocation, so the enrolled share is public | Built: the dashboard shows the enrolled share of declared allocations | — |
 | L5 | Price manipulation: push spot down, then buy insider tokens cheap | No fill below TWAP. With a premium allowed, the fill is at TWAP, not spot. No fills until the oracle holds a full TWAP window | Built | `test_Manipulation_*`, `test_NoFill_BeforeTwapWindowHasPassed`, `test_NoFill_WhenOracleCannotHoldTheWindow` |
 | L6 | Stale pool price after an outside move | Fill share and per-block cap limit exposure; minimum price as a floor. Optional Chainlink floor | Built (caps, floor); Chainlink planned | `test_BlockCap`, `test_Floor_*` |
 | L7 | Wash buying to raise a volume cap | The cap is a share of the **28-epoch average** of organic buy volume, measured in `afterSwap`, which only sees the AMM's part of a swap, so fills never count. No sales until volume has been recorded. Wash buys pay the full LP fee | Built | `test_VolumeCap_*`, `test_OrganicVolume_*` |
@@ -48,7 +48,7 @@ On Ethereum, three-quarters of insider on-chain selling goes through Uniswap poo
 | L10 | Gaming a plan by amending it at a good moment | Amendments take effect only after the cooling-off. Raising the minimum price is the one immediate change | Built | `test_AmendPending_RestartsCoolingOff`, `test_AmendMinPrice_OnlyAfterCoolingOff`, `test_RaiseMinPrice_IsImmediate` |
 | L11 | Insider hedges with perps or sells OTC | Out of scope. Tokens inside Cooldown can only leave through the plan | Stated limit | — |
 | L12 | Fee-on-transfer or rebasing tokens | Deposits are checked by balance difference and rejected if short | Built (fee-on-transfer); rebasing tokens not supported | `test_Deposit_FeeOnTransferToken_Reverts`, `test_CreatePlan_FeeOnTransferToken_Reverts` |
-| L13 | Gas cost on the swap path | No loops over plans in `beforeSwap` | Built; gas report to come | — |
+| L13 | Gas cost on the swap path | No loops over plans in `beforeSwap`. Measured on equal liquidity (one swap per transaction, via `PoolSwapTest`): buy on a pool without a hook 120k gas; Cooldown pool, no fill 197k; Cooldown pool, 30% filled 301k; sell on a Cooldown pool 157k | Built | `test/CooldownHook.Gas.t.sol` |
 | L15 | `donate` reverts when no liquidity is in range, which would kill the whole buy | Donate only when liquidity is in range; otherwise the plan keeps that part | Built | `test_NoLiquidityInRange_BuyStillWorks_PlanKeepsTheFee` |
 | — | A fill payment larger than the PoolManager's current balance of the quote currency (found by our tests): mid-swap the buyer hasn't paid yet | Fill payments are taken as ERC-6909 claims, not tokens; they're turned into tokens only at payout | Built | `test_FillPaymentLargerThanPoolManagerBalance`, `test_ExtremeHighPrice_*` |
 | — | Re-entry through a payout address (ETH payouts) | Every state-changing registry call is guarded | Built | `test_NativeQuote_PayoutCannotReenter` |
@@ -79,6 +79,8 @@ cd cooldown-hook
 forge build
 forge test
 ```
+
+214 tests: 213 pass, and the fork test is skipped unless `BASE_RPC_URL` is set. Coverage of `src/` (`forge coverage`): 99.8% of lines, 98.7% of statements, 93.6% of branches, 100% of functions.
 
 ## Deploy
 
@@ -112,6 +114,18 @@ Both scripts write their addresses to `deployments/<chainId>.json` and `deployme
 | PlanRegistry | [`0xbb7dE6894C5A357913E531a667C4Ee40D4780229`](https://sepolia.basescan.org/address/0xbb7dE6894C5A357913E531a667C4Ee40D4780229#code) |
 | SablierAdapter | [`0x5F9F5CF6E77FBa3a5c5319C300aFBe247bAfe716`](https://sepolia.basescan.org/address/0x5F9F5CF6E77FBa3a5c5319C300aFBe247bAfe716#code) |
 | Demo pool (CDT/dUSD, 0.3%) | pool ID `0xf0b470534e76b165952efc64b7b7db4c066985e8e38bb62ef99951dfdfbc5f27`; CDT `0x5427F7d70E30479CE79Ad7E77fdD003E26225ca7`, dUSD `0x984b56488B3e5c95f1B3C4A682f6802d83045602`; Sablier stream 215 enrolled |
+
+Live run on 2026-11-30 (UTC): both demo plans were activated at 14:02 after the 1-hour cooling-off and the epoch rolled over, putting 87.06 CDT on sale (83.33 from the direct plan, one hour of its 2,000 CDT/day pace, and 3.73 from the Sablier stream's plan). Three buys followed:
+
+| Buy | CDT received | From plans | From the AMM | Transaction |
+|---|---:|---:|---:|---|
+| 40 dUSD | 39.88 | 11.96 (30%) | 27.91 | [`0xb576a073…`](https://sepolia.basescan.org/tx/0xb576a073185b59420d1c2a570f1901c0687d71a92a473480aceed1e220db1818) |
+| 120 dUSD | 119.62 | 35.89 (30%) | 83.73 | [`0x10e0839e…`](https://sepolia.basescan.org/tx/0x10e0839e0a9258625ba8dbb15fc8ae69659309b259a3441322c2cf4071649561) |
+| 25 dUSD | 24.92 | 7.48 (30%) | 17.44 | [`0x880a45c5…`](https://sepolia.basescan.org/tx/0x880a45c5dfaedc9877703f7787f3cdca8ad775443b48551724b72819ccd48f06) |
+
+55.33 CDT were sold through Cooldown for the plans, and 0.1665 dUSD (0.3% of the 55.5 dUSD filled) was donated to LPs.
+
+**Router quoting.** Uniswap's V4 Quoter on Base Sepolia (`0x5e6B8B8AFA7e5CEF6C09dd2A67aBA9FB12C75623`, from Uniswap's deployments page) quotes buys through the hook. At block 65,880,840 it quoted 49.833925813003735892 CDT for 50 dUSD, the same to the wei as a simulated swap at that block, and that swap took 14.95 CDT from the plans.
 
 To run the dashboard against it: `script/frontend-config.sh 84532 https://base-sepolia-rpc.publicnode.com 65605000 "Base Sepolia"`, then `cd frontend && pnpm dev`.
 

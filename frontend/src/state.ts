@@ -229,14 +229,36 @@ async function readAll(pc: PublicClient, d: Deployment, me: Address | null): Pro
   };
 }
 
+// Public RPCs cap how many blocks one log query may cover (PublicNode: 50,000; Base Sepolia makes 5 blocks a
+// second, so that's under 3 hours). Logs are read once in chunks, kept here, and after that only new blocks are read.
+const LOG_CHUNK = 45_000n;
+const logCache = new Map<string, { scannedTo: bigint; items: ActivityItem[] }>();
+
 async function readActivity(pc: PublicClient, d: Deployment) {
-  const fromBlock = BigInt(d.fromBlock);
-  const [h, g, a] = await Promise.all([
-    pc.getContractEvents({ address: d.hook, abi: hookAbi, fromBlock }),
-    pc.getContractEvents({ address: d.registry, abi: registryAbi, fromBlock }),
-    pc.getContractEvents({ address: d.adapter, abi: adapterAbi, fromBlock }),
-  ]);
-  const tag = (src: ActivityItem["source"]) => (l: (typeof h)[number]): ActivityItem => ({
+  const id = `${d.chainId}:${d.hook}:${d.fromBlock}`;
+  const cache = logCache.get(id) ?? { scannedTo: BigInt(d.fromBlock) - 1n, items: [] };
+  logCache.set(id, cache);
+  const head = await pc.getBlockNumber();
+  while (cache.scannedTo < head) {
+    const fromBlock = cache.scannedTo + 1n;
+    const toBlock = fromBlock + LOG_CHUNK - 1n < head ? fromBlock + LOG_CHUNK - 1n : head;
+    const [h, g, a] = await Promise.all([
+      pc.getContractEvents({ address: d.hook, abi: hookAbi, fromBlock, toBlock }),
+      pc.getContractEvents({ address: d.registry, abi: registryAbi, fromBlock, toBlock }),
+      pc.getContractEvents({ address: d.adapter, abi: adapterAbi, fromBlock, toBlock }),
+    ]);
+    cache.items.push(...tagAll(h, g, a));
+    cache.scannedTo = toBlock; // progress is kept even if a later chunk fails
+  }
+  const all = [...cache.items];
+  all.sort((x, y) => (x.block === y.block ? x.key.localeCompare(y.key) : Number(y.block - x.block)));
+  return all;
+}
+
+type Logs = Awaited<ReturnType<PublicClient["getContractEvents"]>>;
+
+function tagAll(h: Logs, g: Logs, a: Logs): ActivityItem[] {
+  const tag = (src: ActivityItem["source"]) => (l: Logs[number]): ActivityItem => ({
     key: `${l.transactionHash}:${l.logIndex}`,
     block: l.blockNumber ?? 0n,
     name: (l as unknown as { eventName: string }).eventName,
@@ -244,11 +266,9 @@ async function readActivity(pc: PublicClient, d: Deployment) {
     source: src,
     tx: l.transactionHash as Hex,
   });
-  const all = [...h.map(tag("hook")), ...g.map(tag("registry")), ...a.map(tag("adapter"))].filter(
+  return [...h.map(tag("hook")), ...g.map(tag("registry")), ...a.map(tag("adapter"))].filter(
     (x) => !["OwnershipTransferred", "IncreaseObservationCardinalityNext", "PoolConfigured"].includes(x.name),
   );
-  all.sort((x, y) => (x.block === y.block ? x.key.localeCompare(y.key) : Number(y.block - x.block)));
-  return all;
 }
 
 /** Polls the chain; `bump()` forces an immediate refresh after a transaction. */

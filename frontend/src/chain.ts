@@ -12,6 +12,7 @@ import {
   defineChain,
   http,
   parseAbi,
+  getAddress,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import hookAbiJson from "./abi/CooldownHook.json";
@@ -115,17 +116,41 @@ export function testClientOf(d: Deployment) {
   return createTestClient({ chain: chainOf(d), mode: "anvil", transport: http(d.rpc) });
 }
 
-/** A wallet from one of the local dev accounts, or the browser wallet on a real network. */
-export async function walletOf(d: Deployment, devName: string | null): Promise<WalletClient> {
-  const chain = chainOf(d);
-  if (devName && d.devAccounts?.[devName]) {
-    return createWalletClient({ account: privateKeyToAccount(d.devAccounts[devName]), chain, transport: http(d.rpc) });
+type Eip1193 = { request: (a: unknown) => Promise<unknown> };
+
+/** A wallet the browser announced (EIP-6963): every installed wallet answers with its name, icon and provider. */
+export type InjectedWallet = { info: { uuid: string; name: string; icon: string; rdns: string }; provider: Eip1193 };
+
+/** Ask every installed wallet to announce itself. Falls back to window.ethereum for wallets without EIP-6963. */
+export async function discoverWallets(): Promise<InjectedWallet[]> {
+  const found = new Map<string, InjectedWallet>();
+  const on = (e: Event) => {
+    const w = (e as CustomEvent<InjectedWallet>).detail;
+    if (w?.info?.uuid && w.provider) found.set(w.info.uuid, w);
+  };
+  window.addEventListener("eip6963:announceProvider", on);
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
+  await new Promise((r) => setTimeout(r, 400));
+  window.removeEventListener("eip6963:announceProvider", on);
+  const list = [...found.values()];
+  const legacy = (window as unknown as { ethereum?: Eip1193 }).ethereum;
+  if (!list.length && legacy) {
+    list.push({ info: { uuid: "legacy", name: "Browser wallet", icon: "", rdns: "" }, provider: legacy });
   }
-  const eth = (window as unknown as { ethereum?: { request: (a: unknown) => Promise<unknown> } }).ethereum;
-  if (!eth) throw new Error("No browser wallet found");
-  const [account] = (await eth.request({ method: "eth_requestAccounts" })) as Address[];
-  const wallet = createWalletClient({ account, chain, transport: custom(eth) });
-  // Make sure the wallet signs on this deployment's chain; add the chain if the wallet doesn't know it.
+  return list;
+}
+
+/** A wallet from one of the local dev accounts. */
+export function devWallet(d: Deployment, devName: string): WalletClient {
+  return createWalletClient({ account: privateKeyToAccount(d.devAccounts![devName]), chain: chainOf(d), transport: http(d.rpc) });
+}
+
+/** Connect the wallet the user picked, and make sure it signs on this deployment's chain (adding it if needed). */
+export async function connectWallet(d: Deployment, eth: Eip1193): Promise<WalletClient> {
+  const chain = chainOf(d);
+  const accounts = (await eth.request({ method: "eth_requestAccounts" })) as Address[];
+  if (!accounts?.length) throw new Error("This wallet has no account. Create or import one in it, or pick another wallet.");
+  const wallet = createWalletClient({ account: getAddress(accounts[0]), chain, transport: custom(eth) });
   if ((await wallet.getChainId()) !== chain.id) {
     try {
       await wallet.switchChain({ id: chain.id });

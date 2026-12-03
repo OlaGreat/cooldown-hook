@@ -426,6 +426,44 @@ footer {
   overflow-wrap: anywhere;
 }
 
+
+.modal-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgb(0 0 0 / 0.45);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.modal {
+  width: min(380px, 100%);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 16px 16px;
+}
+.wallets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+button.wallet {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+  text-align: left;
+}
+button.wallet img,
+.wallet-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--muted-bg);
+}
+
 @media (max-width: 1100px) {
   .kpis {
     grid-template-columns: repeat(3, minmax(0, 1fr));

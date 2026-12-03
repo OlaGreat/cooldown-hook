@@ -18,7 +18,10 @@ import {
   testClientOf,
   tickPrice,
   tokenPrice,
-  walletOf,
+  connectWallet,
+  devWallet,
+  discoverWallets,
+  type InjectedWallet,
 } from "./chain";
 import { type Plan, type Snapshot, useSnapshot } from "./state";
 import { amt, chainDate, pct, price, rel, short } from "./format";
@@ -45,7 +48,7 @@ export default function App() {
 
   useEffect(() => {
     if (!d || !who) return;
-    walletOf(d, who).then(setWallet);
+    setWallet(devWallet(d, who));
   }, [d, who]);
 
   const me = (wallet?.account?.address ?? null) as Address | null;
@@ -65,8 +68,16 @@ export default function App() {
       bump();
       return rc;
     } catch (e) {
-      const m = (e as { shortMessage?: string; message: string }).shortMessage ?? (e as Error).message;
-      setToast({ kind: "err", text: `${label}: ${m.split("\n")[0]}` });
+      // Show the wallet's own reason and which request failed, not just viem's summary.
+      const err = e as { shortMessage?: string; details?: string; message: string; code?: number; cause?: { code?: number } };
+      const m = err.shortMessage ?? err.message;
+      const code = err.code ?? err.cause?.code;
+      const method = /Request body: .*?"method":"([^"]+)"/s.exec(err.message)?.[1];
+      const extra = [code !== undefined ? `code ${code}` : "", method ? `request ${method}` : "", err.details && err.details !== m ? err.details : ""]
+        .filter(Boolean)
+        .join(" · ");
+      console.error(label, e);
+      setToast({ kind: "err", text: `${label}: ${m.split("\n")[0]}${extra ? ` (${extra})` : ""}` });
       return null;
     }
   };
@@ -75,7 +86,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header d={d} snap={snap} who={who} setWho={setWho} setWallet={setWallet} me={me} />
+      <Header d={d} snap={snap} who={who} setWho={setWho} setWallet={setWallet} setToast={setToast} me={me} />
       {toast && (
         <div className={`toast ${toast.kind}`} onClick={() => setToast(null)}>
           {toast.text}
@@ -133,17 +144,58 @@ function timeTravel(now: bigint): string {
   return ` (${off > 0 ? "+" : "−"}${span} vs real time)`;
 }
 
+/** A duration in seconds as "3 days", "1 hour", "90 minutes". */
+function span(secs: bigint): string {
+  const s = Number(secs);
+  const [n, unit] = s % 86400 === 0 ? [s / 86400, "day"] : s % 3600 === 0 ? [s / 3600, "hour"] : [Math.round(s / 60), "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
 function Header(p: {
   d: Deployment;
   snap: Snapshot | null;
   who: string | null;
   setWho: (w: string | null) => void;
   setWallet: (w: WalletClient | null) => void;
+  setToast: (t: Toast | null) => void;
   me: Address | null;
 }) {
   const { d, snap } = p;
+  const [choices, setChoices] = useState<InjectedWallet[] | null>(null);
+  const pick = (w: InjectedWallet) => {
+    setChoices(null);
+    p.setToast({ kind: "info", text: `Waiting for ${w.info.name}: approve the request in the wallet…` });
+    connectWallet(d, w.provider)
+      .then((c) => {
+        p.setWallet(c);
+        p.setToast({ kind: "ok", text: `Connected ${short(c.account!.address)} with ${w.info.name} on ${d.network}` });
+      })
+      .catch((e) => p.setToast({ kind: "err", text: `${w.info.name}: ${(e as Error).message.split("\n")[0]}` }));
+  };
   return (
     <header>
+      {choices && (
+        <div className="modal-bg" onClick={() => setChoices(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-h">
+              <h2>Connect a wallet</h2>
+              <button className="ghost" onClick={() => setChoices(null)}>Close</button>
+            </div>
+            {choices.length === 0 ? (
+              <p className="sub">No wallet found in this browser. Install one (e.g. MetaMask, Rabby) and reload.</p>
+            ) : (
+              <div className="wallets">
+                {choices.map((w) => (
+                  <button key={w.info.uuid} className="wallet" onClick={() => pick(w)}>
+                    {w.info.icon ? <img src={w.info.icon} alt="" /> : <span className="wallet-dot" />}
+                    <span>{w.info.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       <div className="brand">
         <span className="logo">❄</span>
         <div>
@@ -168,7 +220,7 @@ function Header(p: {
             ))}
           </select>
         ) : (
-          <button onClick={() => walletOf(d, null).then(p.setWallet)}>{p.me ? short(p.me) : "Connect wallet"}</button>
+          <button onClick={() => discoverWallets().then(setChoices)}>{p.me ? short(p.me) : "Connect wallet"}</button>
         )}
         {snap?.me && (
           <span className="chip mono">
@@ -298,7 +350,7 @@ function PlansCard(ctx: Ctx) {
     <div className="card">
       <div className="card-h">
         <h2>Plans</h2>
-        <span className="sub">Cooling-off {Number(snap.coolingOff) / 86400} days · terms and exits are public</span>
+        <span className="sub">Cooling-off {span(snap.coolingOff)} · terms and exits are public</span>
       </div>
       {snap.plans.length === 0 ? (
         <p className="sub">No plans yet.</p>
@@ -638,7 +690,7 @@ function InsiderCard(ctx: Ctx) {
       <button className="primary" onClick={create}>
         Create plan
       </button>
-      <p className="sub">It can be activated after the {Number(snap.coolingOff) / 86400}-day cooling-off.</p>
+      <p className="sub">It can be activated after a {span(snap.coolingOff)} cooling-off.</p>
     </div>
   );
 }

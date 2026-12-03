@@ -1,0 +1,25 @@
+{
+  "adapter": "0x5F9F5CF6E77FBa3a5c5319C300aFBe247bAfe716",
+  "chainId": 84532,
+  "coolingOff": 3600,
+  "epochLength": 3600,
+  "hook": "0x1A88e509Be5765a46D7616f0A1053Ece21a650C8",
+  "poolManager": "0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408",
+  "registry": "0xbb7dE6894C5A357913E531a667C4Ee40D4780229",
+  "registryOwner": "0x53bbc8BC23512d322B0259B02D3e7DbD883f706D",
+  "sablierLockup": "0xA65A1ecEf02C2B9BDc604951c6A6D02335D4532e",
+  "demo": {
+    "fee": 3000,
+    "poolId": "0xf0b470534e76b165952efc64b7b7db4c066985e8e38bb62ef99951dfdfbc5f27",
+    "quote": "0x984b56488B3e5c95f1B3C4A682f6802d83045602",
+    "streamId": 215,
+    "tickSpacing": 60,
+    "token": "0x5427F7d70E30479CE79Ad7E77fdD003E26225ca7",
+    "tokenIsCurrency0": true
+  },
+  "rpc": "https://base-sepolia-rpc.publicnode.com",
+  "swapRouter": "0x8b5bcc363dde2614281ad875bad385e0a785d3b9",
+  "stateView": "0x571291b572ed32ce6751a2cb2486ebee8defb9b4",
+  "fromBlock": 65605000,
+  "network": "Base Sepolia"
+}

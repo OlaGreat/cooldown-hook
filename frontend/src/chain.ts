@@ -94,9 +94,13 @@ export function poolKey(d: Deployment): PoolKey {
 }
 
 export async function loadDeployment(): Promise<Deployment> {
-  const r = await fetch("/deployments.json", { cache: "no-store" });
-  if (!r.ok) throw new Error("No deployments.json: run script/devnet.sh (local) or add the testnet file.");
-  return (await r.json()) as Deployment;
+  // deployments.json is written locally (script/devnet.sh or script/frontend-config.sh) and not committed; a hosted
+  // build has only the committed Base Sepolia file.
+  for (const f of ["/deployments.json", "/deployments.base-sepolia.json"]) {
+    const r = await fetch(f, { cache: "no-store" });
+    if (r.ok && (r.headers.get("content-type") ?? "").includes("json")) return (await r.json()) as Deployment;
+  }
+  throw new Error("No deployment config: run script/devnet.sh (local) or script/frontend-config.sh (testnet).");
 }
 
 export function chainOf(d: Deployment): Chain {
